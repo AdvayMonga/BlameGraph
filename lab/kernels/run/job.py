@@ -31,7 +31,7 @@ class Job:
     def __init__(self, a, remote, provider):
         self.a, self.remote, self.provider = a, remote, provider
         self.out = runs.folder(a.run)
-        self.state = {"run": a.run, "task": a.task, "vm": a.vm, "instance": a.instance, "deadline": a.deadline,
+        self.state = {"run": a.run, "task": a.task, "regime": a.regime, "vm": a.vm, "instance": a.instance, "deadline": a.deadline,
                       "state": "running", "stage": "start", "generation": -1, "updated": time.time()}
         self.lock, self.ending = threading.Lock(), threading.Lock()
         self.ended = threading.Event()
@@ -73,7 +73,7 @@ def saved(search_dir: Path) -> int:
     return pipeline.saved(search_dir)
 
 
-def search(task_name: str, out: Path, stage) -> dict:
+def search(task_name: str, regime: str, out: Path, stage) -> dict:
     """The kernel_search tool's pipeline on this host: the worker's jobs, the hold and the jailed evaluator run here as
     root, the search and its model calls in this process. Returns the result written to result.json."""
     from lab.infra.runner import worker
@@ -93,7 +93,7 @@ def search(task_name: str, out: Path, stage) -> dict:
         return dest / "files" if (dest / "files" / "captures").is_dir() else None
 
     stage("capture")
-    caps = pipeline.captures(task, tree, profile, (), out / "captures.json")
+    caps = pipeline.captures(task, tree, profile, (regime,), out / "captures.json")
     if not caps:
         raise RuntimeError("no capture traffic produced calls to the task's entry point")
     jail = pipeline.remote_env(["sh", "-c"], str(engine.ENV_ROOT), engine.python(), env, sudo=True)
@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m lab.kernels.run.job", description=__doc__.split("\n")[0])
     ap.add_argument("--run", required=True)
     ap.add_argument("--task", required=True)
+    ap.add_argument("--regime", required=True)
     ap.add_argument("--vm", required=True)
     ap.add_argument("--instance", required=True, help="this VM's instance id, which it stops at the end")
     ap.add_argument("--deadline", type=float, required=True, help="epoch seconds by which the VM is stopped")
@@ -156,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     timer.daemon = True
     timer.start()
     try:
-        search(a.task, out, lambda s: job.save(stage=s))
+        search(a.task, a.regime, out, lambda s: job.save(stage=s))
         job.end("done")
     except BaseException as e:                       # noqa: BLE001  the VM is stopped whatever happened
         traceback.print_exc()

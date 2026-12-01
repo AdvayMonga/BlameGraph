@@ -62,7 +62,8 @@ def test_refused_off_the_kernels_layer_and_for_a_task_that_is_no_region(tb, monk
 def test_captures_follow_the_scored_regimes_weigh_each_the_same_and_are_reused(tmp_path, monkeypatch):
     from lab.kernels.tasks import shapes
     assert pipeline.specs(("saturated", "bursty", "nope")) == (("mixed_1", 256), ("mixed_3", 64))
-    assert pipeline.specs() == pipeline.CAPTURE_SPECS
+    with pytest.raises(ValueError, match="no capture traffic"):
+        pipeline.specs(("nope",))
     tree = tmp_path / "tree"
     (tree / "src" / "pkg").mkdir(parents=True)
     (tree / "src" / "pkg" / "mod.py").write_text(MODULE)
