@@ -1,4 +1,5 @@
-"""The tools that can make a change count: bench (seen split), equiv (correctness gate), submit (held-out split).
+"""The tools that can make a change count: bench (seen split), ab (paired fixed-load throughput), equiv (correctness
+gate), submit (held-out split).
 The worker serves the agent's pristine tree outside the jail; the policy and the ledger writes are here."""
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from lab.gate.holdout import HoldoutGuard, Refused
 
 HOLDOUT_BUDGET, HOLDOUT_THRESHOLD_PCT, HOLDOUT_SIGMA_PCT = 100, 2.0, 0.5
 BENCH_TIER = "min"            # bench's default tier; submit compares at the same tier
+AB_PAIRS, AB_CONCURRENCY, AB_REQUESTS = 4, 256, 2000      # ab's A B B A pairs, requests in flight, requests per run
 
 
 def _regimes(args: dict, default: tuple[str, ...]) -> list[str]:
@@ -406,6 +408,42 @@ class EvalTools:
             from lab.task import score
             out["score"] = score(metrics, task, better)
         return json.dumps(out, indent=1)
+
+    def ab(self, args: dict) -> str:
+        snap = self._audited("ab", args)
+        pairs, conc = args.get("pairs", AB_PAIRS), args.get("concurrency", AB_CONCURRENCY)
+        for name, v in (("pairs", pairs), ("concurrency", conc)):
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ValueError(f"{name} must be an integer >= 1")
+        config = {"split": "seen", "pairs": pairs, "concurrency": conc, "requests": AB_REQUESTS, "seed": self.seed}
+        tree = self._pristine()
+        base = self.s.run_dir / "base-tree-ab"
+        if not base.exists():
+            from lab.infra.sandbox import grader
+            grader.export(self.s.workspace.repo, self.s.workspace.base, base)
+        work = self._work("ab")
+        t0 = time.monotonic()
+        try:
+            r = self.worker.call("ab", {"base": base, "change": tree},
+                                 {"pairs": pairs, "concurrency": conc, "requests": AB_REQUESTS, "seed": self.seed,
+                                  "jailed": self.serve_jailed, "workbench": getattr(self.s, "workbench", None)}, work)
+        except Exception as e:                      # the failure is recorded, not raised
+            result = {**_failed(e), "seconds": time.monotonic() - t0}
+            self._record("ab", "ab", args, result, snap, config=config)
+            return _said("ab", result)
+        finally:
+            with open(self.s.run_dir / "serve-ab.log", "ab") as f:
+                for log in sorted(work.glob("engine-*.log")):
+                    f.write(log.read_bytes())
+            shutil.rmtree(work, ignore_errors=True)
+        runs = [{k: x.get(k) for k in ("pair", "arm", "output_tok_per_s", "n", "ok", "valid", "invalid_reasons",
+                                       "elapsed_s", "ready_s")} for x in r["runs"]]
+        result = {"verdict": "ok", "metrics": {"delta_pct": r["delta_pct"]}, "ratios": r["ratios"],
+                  "geomean": r["geomean"], "median": r["median"], "ci95": r["ci95"], "runs": runs,
+                  "seconds": time.monotonic() - t0, "gpu": r.get("gpu"), **_killed(r)}
+        self._record("ab", "ab", args, result, snap, config=config)
+        return json.dumps({"snapshot": snap.id, **config, "metrics": result["metrics"], "ratios": r["ratios"],
+                           "ci95": r["ci95"], "runs": runs, **_killed(r)}, indent=1)
 
     bench_default_regimes = ("saturated",)      # the general regime
 

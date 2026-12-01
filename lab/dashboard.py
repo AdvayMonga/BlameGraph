@@ -16,7 +16,7 @@ from lab.records import ledger
 
 PAGE = Path(__file__).parent / "dashboard.html"
 RUNS_DIR = engine.ENV_ROOT / "local" / "runs"
-MEASURED_KINDS = ("baseline", "bench", "equiv", "submit", "profile", "test")
+MEASURED_KINDS = ("baseline", "bench", "ab", "equiv", "submit", "profile", "test")
 FEED = 60                                   # agent events shown, newest first
 
 

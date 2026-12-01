@@ -1,5 +1,8 @@
 """Manual measurements into the ledger as numbers only.
 
+Each DIR holds regimes.json, equiv.json or ab.json (the `ab` worker job's result plus its `args`); `--commit` is the
+base engine's.
+
     lab import-runs --run manual-<date> --commit SHA [--env K=V] [--label L] [--gpu G] DIR...
 """
 
@@ -49,9 +52,24 @@ def equiv_record(run: str, commit: str, env: dict, label: str, equiv_json: dict)
             "cost": {"usd": None, "seconds": None}}
 
 
+def ab_record(run: str, commit: str, env: dict, label: str, ab_json: dict, gpu: str | None) -> dict:
+    """The `ab` worker job's result plus its `args` (pairs, concurrency, requests, seed)."""
+    a = ab_json["args"]
+    runs = [{k: x.get(k) for k in ("pair", "arm", "output_tok_per_s", "n", "ok", "valid", "invalid_reasons",
+                                   "elapsed_s", "ready_s")} for x in ab_json["runs"]]
+    return {"kind": "ab", "run": run, "session": SESSION, "tool": "ab", "args": {"label": label, "manual": True},
+            "snapshot": commit, "snapshot_blob": None, "patch": None,
+            "config": {"split": "seen", **{k: a[k] for k in ("pairs", "concurrency", "requests", "seed")},
+                       "commit": commit, "env": env},
+            "result": {"verdict": "ok", "metrics": {"delta_pct": ab_json["delta_pct"]}, "ratios": ab_json["ratios"],
+                       "geomean": ab_json["geomean"], "median": ab_json["median"], "ci95": ab_json["ci95"],
+                       "runs": runs, "gpu": gpu, "source": "manual"},
+            "cost": {"usd": None, "seconds": None}}
+
+
 def import_dir(d: Path, run: str, commit: str, env: dict, label: str | None, gpu: str | None,
                root: Path = ledger.ROOT) -> list[dict]:
-    """Store every regimes.json / equiv.json under `d` (not recursive) as one record each; returns the records."""
+    """Store every regimes.json / equiv.json / ab.json under `d` (not recursive) as one record each; returns the records."""
     label = label or d.name
     stored = []
     rj = d / "regimes.json"
@@ -60,8 +78,11 @@ def import_dir(d: Path, run: str, commit: str, env: dict, label: str | None, gpu
     ej = d / "equiv.json"
     if ej.exists():
         stored.append(ledger.append(equiv_record(run, commit, env, label, json.loads(ej.read_text())), root))
+    aj = d / "ab.json"
+    if aj.exists():
+        stored.append(ledger.append(ab_record(run, commit, env, label, json.loads(aj.read_text()), gpu), root))
     if not stored:
-        raise FileNotFoundError(f"{d}: no regimes.json or equiv.json")
+        raise FileNotFoundError(f"{d}: no regimes.json, equiv.json or ab.json")
     return stored
 
 
@@ -77,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     for d in a.dirs:
         for rec in import_dir(d, a.run, a.commit, _env(a.env), a.label, a.gpu):
             print(rec["id"], rec["kind"], rec["args"]["label"],
-                  json.dumps(rec["result"]["metrics"] if rec["kind"] == "bench"
+                  json.dumps(rec["result"]["metrics"] if rec["kind"] in ("bench", "ab")
                              else rec["result"]["verdict"])[:160])
 
 

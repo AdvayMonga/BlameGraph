@@ -129,6 +129,21 @@ def test_bench_serves_and_measures(lab):
     assert rec["result"]["ready_s"] is not None and (s.run_dir / "serve-bench.log").exists()
 
 
+def test_ab_serves_the_base_and_the_workspace_in_pairs_and_records_the_ratio(lab, monkeypatch):
+    from lab import evaltools
+    tb, s = lab
+    monkeypatch.setattr(evaltools, "AB_REQUESTS", 12)
+    out = json.loads(tb.ab({"pairs": 1, "concurrency": 2}))
+    assert [(r["pair"], r["arm"]) for r in out["runs"]] == [(0, "A"), (0, "B")]
+    assert all(r["valid"] and r["n"] == 12 for r in out["runs"]), out["runs"]
+    assert len(out["ratios"]) == 1 and out["metrics"]["delta_pct"] == pytest.approx((out["ratios"][0] - 1) * 100)
+    rec = next(ledger.records(s.ledger_root, kind="ab"))
+    assert rec["config"] == {"split": "seen", "pairs": 1, "concurrency": 2, "requests": 12, "seed": tb.seed}
+    assert rec["result"]["verdict"] == "ok" and (s.run_dir / "serve-ab.log").exists()
+    with pytest.raises(ValueError):
+        tb.ab({"pairs": 0})
+
+
 def test_bench_keeps_passive_data_as_blobs(lab):
     from lab.infra.runner import artifacts
     from lab.profile import gpu

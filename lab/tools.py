@@ -16,14 +16,14 @@ from evals.targets import target
 from lab.targets import engine
 from lab.agent import ToolSpec
 from lab.budget import Budget, BudgetExceeded, gpu_rate
-from lab.evaltools import BENCH_TIER, EvalTools
+from lab.evaltools import AB_CONCURRENCY, AB_PAIRS, AB_REQUESTS, BENCH_TIER, EvalTools
 from lab.proftools import ProfTools
 from lab.infra.sandbox import grader
 
 QUERY_MAX_BYTES = 64_000           # a query's or search's reply is cut to whole rows under this
 AFTER_BENCH_TIMEOUT_S = 900          # timeout of the profile taken after a bench
 # Tools that occupy the GPU: their wall time is charged at the venue's rate; the rest cost $0.
-GPU_TOOLS = frozenset({"profile", "trace", "kernel", "hostprof", "bench", "equiv", "submit", "baseline",
+GPU_TOOLS = frozenset({"profile", "trace", "kernel", "hostprof", "bench", "ab", "equiv", "submit", "baseline",
                        "kernel_search"})
 
 
@@ -433,6 +433,17 @@ class Toolbox(EvalTools, ProfTools):
                                                        "tier": {"type": "string", "enum": list(suite.TIERS)},
                                                        "seed": {"type": "integer"},
                                                        "profile": {"type": "boolean"}}}, self.bench),
+            ToolSpec("ab", "Serve the base commit (A) and a pristine copy of your current workspace (B, jailed) one "
+                     "at a time, in pairs A B, B A, A B, ... with a fresh engine start each run. Each run warms the "
+                     "engine, then sends the same seen-split requests (the corpus mix, one seeded order, "
+                     f"{AB_REQUESTS} requests) closed loop at `concurrency` "
+                     f"(default {AB_CONCURRENCY}) and measures output tokens/s over the time the set took. `pairs`: "
+                     f"default {AB_PAIRS}. Returns delta_pct (the geometric mean of the pairs' B/A ratios, minus 1, "
+                     "in %), each pair's ratio, a bootstrap 95% interval of the geometric mean, and every run's "
+                     "tokens/s and validity; a pair with an invalid run is left out."
+                     + gpu("2 engine starts plus 2 fixed-load runs per pair"),
+                     {"type": "object", "properties": {"pairs": {"type": "integer", "minimum": 1},
+                                                       "concurrency": {"type": "integer", "minimum": 1}}}, self.ab),
             ToolSpec("equiv", "Serve your current workspace and run the correctness gate against the reference "
                      "model's outputs: the engine scores the reference's own answers teacher-forced (its "
                      "sequences.jsonl, a few hundred) and answers the task set itself. Returns pass or fail with "
