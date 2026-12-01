@@ -9,6 +9,7 @@ Contaminated, NotReady and ValueError are re-raised on the controller. measure, 
   equiv    serve `tree`, the correctness gate against `reference`   -> the gate's result; outputs in out
   reference  continue the correctness reference in `prior`           -> {complete}; the reference dir in out
   profile  lab.profile.profile under torch, nsys, ncu or py-spy on `tree`   -> {returncode, output, ...}; files in out
+  ab       serve `base` and `change` in turn, A B B A, at one fixed load    -> {runs, ratios, delta_pct, ci95}
 
     python -m lab.infra.runner.worker has SHA...  |  put SHA < tar  |  run JOB < json > tar      (the worker host's side)
     python -m lab.infra.runner.worker root  |  mkdir PATH  |  workbench < json > json  |  rm NAME    (the agent's side)
@@ -149,6 +150,27 @@ def job_equiv(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
     return {**res, "killed": killed}
 
 
+def job_ab(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
+    """`args`: pairs, concurrency, requests, seed, jailed, workbench. `base` (A) and `change` (B) served one at a time
+    in `evals.loadgen.ab.order`, each at the same fixed load: {runs, ratios, geomean, median, ci95, delta_pct}."""
+    from evals.loadgen import ab, suite
+    from lab.infra.sandbox import build
+    from lab.profile import gpu
+    t = target.load()
+    runs = []
+    with container.quiet(args.get("workbench")) as killed:
+        for i, arm in enumerate(ab.order(args["pairs"])):
+            tree = inputs["base" if arm == "A" else "change"]
+            with engine.using(build.python_for(tree)), \
+                    serve.Served(tree, t.engine, log=out / f"engine-{i}.log", jailed=args["jailed"]) as srv:
+                ctx = suite.Ctx.from_target(t, srv.url, seed=args["seed"])
+                got = ab.fixed_load(ctx, args["concurrency"], args["requests"])
+                srv.exclusive()
+            runs.append({"pair": i // 2, "arm": arm, "ready_s": srv.ready_s, **got})
+            live.emit("ab", pair=i // 2, arm=arm, tok_per_s=got["output_tok_per_s"])
+    return {"runs": runs, **ab.compare(runs), "gpu": gpu.query(), "killed": killed}
+
+
 def job_reference(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
     """`args`: tasks, seconds. The correctness reference in `prior` continued into `out` for about `seconds` of
     generation; `complete` when its meta.json is written."""
@@ -243,7 +265,7 @@ def _leave_samples(captures: Path) -> None:
 
 
 JOBS = {"test": job_test, "measure": job_measure, "equiv": job_equiv, "reference": job_reference,
-        "profile": job_profile}
+        "profile": job_profile, "ab": job_ab}
 
 # Errors re-raised as themselves on the controller; anything else is a WorkerError.
 _ERRORS = {"GpuBusy": lambda e: serve.GpuBusy(e["apps"]), "Contaminated": lambda e: serve.Contaminated(e["apps"]),

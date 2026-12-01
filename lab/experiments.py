@@ -8,7 +8,7 @@ from pathlib import Path
 from evals.agent.lab_process import involved
 from lab.records import ledger
 
-MEASURED = ("bench", "equiv", "submit", "profile", "trace", "kernel", "hostprof", "kernel_search")
+MEASURED = ("bench", "ab", "equiv", "submit", "profile", "trace", "kernel", "hostprof", "kernel_search")
 PROFILERS = ("profile", "trace", "kernel", "hostprof")      # results with no `metrics`: predictions name a path
 PROFILE_WORKLOAD = ("requests", "max_tokens", "prompt_len", "synthetic", "corpus_class", "seed", "capture", "profile")
 UNITS = ("absolute", "change_pct")

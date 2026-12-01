@@ -235,3 +235,36 @@ def test_a_job_whose_vm_stopped_runs_again_on_the_vm_brought_back(tmp_path, monk
     with pytest.raises(worker.WorkerLost):
         r.call("measure", {}, {}, tmp_path)
     assert len(seen) == 1
+
+
+def test_ab_serves_base_and_change_in_a_b_b_a_order_at_one_load(tmp_path, monkeypatch):
+    from evals.loadgen import ab
+    from lab.infra.sandbox import build
+    monkeypatch.setattr(worker.target, "load", lambda: type("T", (), {"engine": None})())
+    monkeypatch.setattr(build, "python_for", lambda tree: sys.executable)
+    served = []
+
+    class Served:
+        def __init__(self, tree, server, log=None, jailed=True):
+            self.tree, self.url, self.ready_s = tree, f"u-{tree.name}", 1.0
+
+        def __enter__(self):
+            served.append(self.tree.name)
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def exclusive(self):
+            pass
+    monkeypatch.setattr(serve, "Served", Served)
+    from evals.loadgen import suite
+    monkeypatch.setattr(suite.Ctx, "from_target", classmethod(lambda cls, t, url, seed: url))
+    speed = {"u-base": 100.0, "u-change": 105.0}
+    monkeypatch.setattr(ab, "fixed_load", lambda ctx, c, n: {"valid": True, "output_tok_per_s": speed[ctx], "c": c, "n": n})
+    out = worker.job_ab({"base": tmp_path / "base", "change": tmp_path / "change"}, tmp_path,
+                        {"pairs": 2, "concurrency": 64, "requests": 500, "seed": 0, "jailed": False}, {})
+    assert served == ["base", "change", "change", "base"]
+    assert [(r["pair"], r["arm"]) for r in out["runs"]] == [(0, "A"), (0, "B"), (1, "B"), (1, "A")]
+    assert out["runs"][0]["c"] == 64 and out["runs"][0]["n"] == 500
+    assert abs(out["delta_pct"] - 5.0) < 1e-9 and out["ratios"] == [1.05, 1.05]
