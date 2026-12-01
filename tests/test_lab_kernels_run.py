@@ -56,7 +56,7 @@ def _job(tmp_path, monkeypatch, remote=None):
     monkeypatch.setattr(runs, "folder", lambda run: tmp_path / "runs" / run)
     monkeypatch.setattr(job.sync, "push_ledger", lambda root, r: 0)
     monkeypatch.setattr(job.sync, "pull_ledger", lambda root, r: 0)
-    a = types.SimpleNamespace(run="kgen-1", task="region:a:b", vm="lab-gpu", instance="computeinstance-1",
+    a = types.SimpleNamespace(run="kgen-1", task="region:a:b", regime="saturated", vm="lab-gpu", instance="computeinstance-1",
                               deadline=4e9)
     return job.Job(a, remote, FakeProvider()), remote, out
 
@@ -106,7 +106,7 @@ def _main(tmp_path, monkeypatch, search):
     monkeypatch.setattr(job, "saved", lambda d: -1)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"ANTHROPIC_API_KEY": "sk-test"})))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    argv = ["--run", "kgen-1", "--task", "region:a:b", "--vm", "lab-gpu", "--instance", "ci-1", "--deadline", "4e9"]
+    argv = ["--run", "kgen-1", "--task", "region:a:b", "--regime", "saturated", "--vm", "lab-gpu", "--instance", "ci-1", "--deadline", "4e9"]
     return remote, provider, argv
 
 
@@ -114,7 +114,7 @@ def test_the_job_ends_done_or_failed_and_stops_its_vm_either_way(tmp_path, monke
     import os
     seen = {}
 
-    def ok(task, out, stage):
+    def ok(task, regime, out, stage):
         seen["key"] = os.environ.get("ANTHROPIC_API_KEY")
         stage("search")
         return {}
@@ -123,7 +123,7 @@ def test_the_job_ends_done_or_failed_and_stops_its_vm_either_way(tmp_path, monke
     assert seen["key"] == "sk-test" and "sk-test" not in " ".join(argv)
     assert runs.state(remote, "kgen-1")["state"] == "done" and provider.stopped == ["ci-1"]
 
-    def boom(task, out, stage):
+    def boom(task, regime, out, stage):
         raise RuntimeError("no capture traffic")
     remote, provider, argv = _main(tmp_path / "f", monkeypatch, boom)
     job.main(argv)
@@ -132,7 +132,7 @@ def test_the_job_ends_done_or_failed_and_stops_its_vm_either_way(tmp_path, monke
 
 
 def test_a_run_on_a_new_vm_starts_from_its_last_snapshot(tmp_path, monkeypatch):
-    def search(task, out, stage):
+    def search(task, regime, out, stage):
         assert (out / "search" / "trace.jsonl").read_text() == "{}\n"
         return {}
     remote, provider, argv = _main(tmp_path, monkeypatch, search)
@@ -189,10 +189,10 @@ def _launch(monkeypatch, setup_code=0, reply="started kgen-1\n"):
 
 def test_launch_creates_the_vm_with_the_account_and_sends_secrets_on_stdin_only(monkeypatch):
     v, p, did = _launch(monkeypatch)
-    launch.go(v, "kgen-1", "region:a:b")
+    launch.go(v, "kgen-1", "region:a:b", "saturated")
     assert did[0] == ("start", "sa-1") and did[1:3] == ["arm", "setup"] and ("allow_stop", "lab-gpu") in p.calls
     _, cmd, sent = did[-1]
-    assert "--instance ci-9" in cmd and "--task region:a:b" in cmd and "--deadline" in cmd
+    assert "--instance ci-9" in cmd and "--task region:a:b --regime saturated" in cmd and "--deadline" in cmd
     assert sent["ANTHROPIC_API_KEY"] == "sk-test" and sent["AWS_SECRET_ACCESS_KEY"] == "aws-secret"
     assert sent["LAB_TARGET"] == "evals/targets/inference-server.toml"
     assert "sk-test" not in cmd and "aws-secret" not in cmd and "stop" not in did
@@ -201,11 +201,11 @@ def test_launch_creates_the_vm_with_the_account_and_sends_secrets_on_stdin_only(
 def test_launch_deletes_the_vm_when_setup_or_the_start_of_the_job_fails(monkeypatch):
     v, p, did = _launch(monkeypatch, setup_code=1)
     with pytest.raises(RuntimeError, match="setup` failed"):
-        launch.go(v, "kgen-1", "region:a:b")
+        launch.go(v, "kgen-1", "region:a:b", "saturated")
     assert did[-1] == "stop" and not any(isinstance(d, tuple) and d[0] == "ssh" for d in did)
     v, p, did = _launch(monkeypatch, reply="Traceback ...")
     with pytest.raises(RuntimeError, match="did not start"):
-        launch.go(v, "kgen-1", "region:a:b")
+        launch.go(v, "kgen-1", "region:a:b", "saturated")
     assert did[-1] == "stop"
 
 
@@ -219,14 +219,14 @@ def _status(tmp_path, monkeypatch, state, vm_state):
     remote = DirRemote(tmp_path / "store")
     out = tmp_path / "f"
     out.mkdir(parents=True)
-    runs.save(remote, "kgen-1", out, {"run": "kgen-1", "task": "region:a:b", "vm": "lab-gpu", "state": state,
+    runs.save(remote, "kgen-1", out, {"run": "kgen-1", "task": "region:a:b", "regime": "saturated", "vm": "lab-gpu", "state": state,
                                       "stage": "search", "generation": 4, "updated": 0.0, "deadline": 4e9})
     monkeypatch.setattr("lab.records.remote.open_remote", lambda: remote)
     p = FakeNebius()
     p.state = vm_state
     monkeypatch.setattr(labvm, "VM", lambda name: types.SimpleNamespace(name=name, provider=p))
     went = []
-    monkeypatch.setattr(launch, "go", lambda v, run, task: went.append((v.name, run, task)))
+    monkeypatch.setattr(launch, "go", lambda v, run, task, regime: went.append((v.name, run, task, regime)))
     monkeypatch.setattr(labvm, "stop", lambda v, keep_disk=False: went.append(("deleted", v.name)))
     monkeypatch.setattr(launch, "missing", lambda: [])
     return went
@@ -234,7 +234,7 @@ def _status(tmp_path, monkeypatch, state, vm_state):
 
 def test_status_starts_a_preempted_run_again_deletes_an_ended_runs_vm_and_leaves_others(tmp_path, monkeypatch, capsys):
     went = _status(tmp_path, monkeypatch, "running", "stopped")
-    assert status.main([]) == 0 and went == [("lab-gpu", "kgen-1", "region:a:b")]
+    assert status.main([]) == 0 and went == [("lab-gpu", "kgen-1", "region:a:b", "saturated")]
     went = _status(tmp_path / "d", monkeypatch, "done", "absent")
     assert status.main(["--run", "kgen-1"]) == 0 and went == []
     for ended in ("done", "failed", "stopped"):

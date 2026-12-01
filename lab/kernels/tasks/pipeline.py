@@ -12,8 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-# Capture traffic as (corpus class, concurrency): the default, and each scored regime's.
-CAPTURE_SPECS = (("mixed_1", 256), ("mixed_3", 64), ("long_context", 60))
+# Each scored regime's capture traffic as (corpus class, concurrency).
 REGIME_CAPTURE = {"single_stream": ("steady_interactive", 1), "saturated": ("mixed_1", 256), "bursty": ("mixed_3", 64),
                   "long_prompt_short_output": ("long_context", 60), "short_prompt_long_output": ("steady_interactive", 64),
                   "shared_prefix_multi_turn": ("mixed_3", 64), "overload": ("mixed_1", 256)}
@@ -31,10 +30,12 @@ def steady(cls: str, n: int) -> tuple[int, int]:
     return total, max(1, min(n, total // 3))
 
 
-def specs(regimes: tuple[str, ...] = ()) -> tuple[tuple[str, int], ...]:
-    """The capture traffic for the task's scored regimes (each once), else the default."""
+def specs(regimes: tuple[str, ...]) -> tuple[tuple[str, int], ...]:
+    """The capture traffic for the task's scored regimes, each once; raises when none of them has one."""
     got = tuple(dict.fromkeys(REGIME_CAPTURE[r] for r in regimes if r in REGIME_CAPTURE))
-    return got or CAPTURE_SPECS
+    if not got:
+        raise ValueError(f"no capture traffic for the regimes {list(regimes)}; one of {sorted(REGIME_CAPTURE)}")
+    return got
 
 
 def capture_env(task) -> dict:
@@ -60,7 +61,7 @@ GATE_TIMEOUT_S = 3600        # seconds for a gate judgment: every seen and held-
 HOLD = "lab.kernels.tasks.hold"        # the module a region's hold process runs
 
 
-def captures(task, tree: Path, profile: Callable[[Path, dict], Path | None], regimes: tuple[str, ...] = (),
+def captures(task, tree: Path, profile: Callable[[Path, dict], Path | None], regimes: tuple[str, ...],
              cache: Path | None = None) -> list[Path]:
     """Each capture traffic's `captures/` dir, from `profile(tree, args) -> bundle dir`; `cache` (a JSON map) reuses
     a bundle with an equal `tree_key`. The runs are `capture_only`: no profiler trace, the samples left on the worker."""
