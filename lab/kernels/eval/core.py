@@ -286,10 +286,12 @@ def _freeze(task: Task, program: Path, seen: list, device: str, checkpoint) -> d
 
 
 def _timed(task, cand, base, shapes, weights, dtype, device, iters, hw, tolerances=None) -> tuple[list, float, float]:
-    """Per-shape paired timings against the baseline, and the call-weighted geometric-mean speedup with gains inside
-    the noise counted as 1.0 (and without that rule). Raises if a timed call's output differs from the reference."""
+    """Per-shape paired timings against the baseline, and the speedup in total time over the shapes' calls (baseline
+    ms times calls over candidate ms times calls, the candidate's ms as baseline ms over the paired median ratio) with
+    gains inside the noise counted as 1.0 (and without that rule). Raises if a timed call's output differs from the
+    reference."""
     atol, rtol = {**TOLERANCES, **(tolerances or {})}[dtype]
-    rows, logs, raw = [], 0.0, 0.0
+    rows, t_base, t_cand, t_raw = [], 0.0, 0.0, 0.0
     total = sum((weights or {}).get(json.dumps(list(s)), 1) for s in shapes)
     for s in shapes:
         p = time_pair(cand, base, task.make_inputs, s, dtype, device, iters=iters,      # unwrapped: no check in
@@ -306,14 +308,15 @@ def _timed(task, cand, base, shapes, weights, dtype, device, iters, hw, toleranc
         c, b, speed = p["a"], p["b"], p["ratio"]["median"]
         shown = _shown(p["ratio"])
         w = (weights or {}).get(json.dumps(list(s)), 1) / total
-        logs += w * math.log(max(speed if shown else 1.0, 1e-9))
-        raw += w * math.log(max(speed, 1e-9))
+        t_base += w * b["median_ms"]
+        t_cand += w * b["median_ms"] / max(speed if shown else 1.0, 1e-9)
+        t_raw += w * b["median_ms"] / max(speed, 1e-9)
         rows.append({"shape": list(s), "candidate_ms": c["median_ms"], "candidate_iqr_ms": c["iqr_ms"],
                      "baseline_ms": b["median_ms"], "baseline_iqr_ms": b["iqr_ms"], "speedup": speed,
                      "speedup_p25": p["ratio"]["p25"], "speedup_p75": p["ratio"]["p75"], "weight": w,
                      "beyond_noise": shown, "clock": p["clock"],
                      **_roofline(task, s, dtype, c["median_ms"], hw, p["inputs"])})
-    return rows, math.exp(logs), math.exp(raw)
+    return rows, t_base / t_cand, t_base / t_raw
 
 
 def main() -> int:

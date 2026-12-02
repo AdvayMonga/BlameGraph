@@ -594,6 +594,27 @@ def test_openevolve_finds_the_known_good_edit_and_rejects_the_cheat():
         print("best", res.best_score)
 
 
+def test_the_score_is_the_speedup_in_total_time_over_the_calls():
+    from lab.kernels.eval import core
+    t = load("toy_rmsnorm")
+    ms = {(8, 256): (1.0, 2.0, 1.9, 2.1), (64, 256): (10.0, 1.0, 0.9, 1.1)}   # baseline ms, median, p25, p75
+
+    def fake(cand, base, make_inputs, s, dtype, device, iters, graphs):
+        b, med, p25, p75 = ms[tuple(s)]
+        x = make_inputs(s, dtype, device, torch.Generator().manual_seed(0))
+        return {"a": {"median_ms": b / med, "iqr_ms": 0.0}, "b": {"median_ms": b, "iqr_ms": 0.0},
+                "ratio": {"median": med, "p25": p25, "p75": p75}, "clock": "host",
+                "inputs": [x], "outputs_a": [t.reference(*[v.clone() for v in x])]}
+    orig, core.time_pair = core.time_pair, fake
+    try:
+        weights = {json.dumps([8, 256]): 1, json.dumps([64, 256]): 1}
+        _, score, raw = core._timed(t, None, None, list(ms), weights, torch.float32, "cpu", 3, None)
+    finally:
+        core.time_pair = orig
+    assert abs(score - 11.0 / 10.5) < 1e-9          # 2x on the 1 ms call, the 10 ms call within noise
+    assert abs(raw - 11.0 / 10.5) < 1e-9
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

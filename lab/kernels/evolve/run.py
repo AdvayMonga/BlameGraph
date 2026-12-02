@@ -62,9 +62,9 @@ def system_message(task) -> str:
 The program defines `kernel`, replacing {base}: on the same inputs it returns what the task's reference computes, \
 within dtype tolerance ({dtypes}){budget}.
 
-Score: the speedup over {base}, the two timed in pairs on the same inputs{graphs}; the geometric mean over the seen \
-shapes, weighted by their calls. A shape whose speedup is within noise (the middle half of the paired ratios \
-includes 1) counts as 1.0. Held-out shapes are judged separately and are not part of the score.
+Score: the speedup over {base}, the two timed in pairs on the same inputs{graphs}; in total time over the seen \
+shapes' calls: {base}'s time per call times calls, summed, over the program's. A shape whose speedup is within noise \
+(the middle half of the paired ratios includes 1) counts as 1.0. Held-out shapes are judged separately and are not part of the score.
 
 Scores 0:
 - a wrong output on a seen shape: in a program's timed run, which checks one seed of every seen shape and each \
