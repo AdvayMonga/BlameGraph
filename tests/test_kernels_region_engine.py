@@ -290,6 +290,17 @@ def test_seed_zero_is_the_capture_and_later_seeds_perturb_it_differently(tmp_pat
     assert not torch.equal(h1, h2) and torch.equal(h1, t.make_inputs((4, 64), torch.float32, "cpu", _gen(1))[0])
 
 
+def test_a_shapes_later_samples_are_its_seeds_in_order_and_its_first_is_left_out(tmp_path, monkeypatch):
+    from lab.kernels.eval.check import _gen
+    regions = engine(tmp_path, monkeypatch)
+    caps = captures(tmp_path, [(4, 64, 0, True), (4, 64, 0, False), (4, 64, 0, True), (4, 64, 0, True)])
+    t = regions.from_engine("norm", "add", str(caps), str(held(tmp_path, regions).path), dtypes=(torch.float32,))
+    later = [torch.load(caps / "samples" / f"{i}.pt", weights_only=True)["reads"]["h"] for i in (2, 3)]
+    h0, h1, h2 = (t.make_inputs((4, 64), torch.float32, "cpu", _gen(s))[0] for s in (0, 1, 2))
+    assert torch.equal(h0, later[0]) and torch.equal(h1, later[1])
+    assert not torch.equal(h2, later[0]) and torch.allclose(h2, later[0], rtol=0.1)    # past the samples: perturbed
+
+
 def test_the_pools_block_count_is_not_part_of_a_calls_shape(tmp_path, monkeypatch):
     regions = engine(tmp_path, monkeypatch)                                 # the fake's IN_PLACE is ("kv",)
     small = {"h": {"shape": [4, 64]}, "kv": {"shape": [100, 2, 16, 8]}, "attn_block_tables": {"shape": [4, 7]},

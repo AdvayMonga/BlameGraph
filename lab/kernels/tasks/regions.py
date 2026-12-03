@@ -314,7 +314,8 @@ def _copying(ins: tuple[str, ...], outs: tuple[str, ...], inplace: tuple[str, ..
 def from_engine(first: str, last: str, samples: str | None = None, shared_weights: str | None = None,
                 dtypes: tuple = (torch.bfloat16,), constants: dict | None = None, engine: dict | None = None) -> Task:
     """The region first..last of the engine's stations as a task: inputs from `samples` (a CAPTURE_REGION dir), weights
-    and constants from the `shared_weights` holder. Seed 0 is the captured inputs; later seeds perturb activations.
+    and constants from the `shared_weights` holder. Seed i is a shape's i-th captured sample (its first call only when
+    it has no later one); seeds past its samples perturb activations.
     `engine`: an `Engine.as_dict()`, where no target is set."""
     from lab.kernels.tasks.shared_weights import attach
     eng = load_engine(engine)
@@ -340,10 +341,11 @@ def from_engine(first: str, last: str, samples: str | None = None, shared_weight
         ins = tuple(i for i in ins if i not in nones)
     def key(call) -> tuple:
         return ((call.get("layer"),) if multi else ()) + _signature(eng, call.get("reads") or {})
-    by_shape: dict[tuple, Path] = {}
+    by_shape: dict[tuple, list[Path]] = {}
     for call in calls:
         if call.get("sample"):
-            by_shape.setdefault(key(call), Path(samples) / "samples" / call["sample"])
+            by_shape.setdefault(key(call), []).append(Path(samples) / "samples" / call["sample"])
+    by_shape = {k: v[1:] or v for k, v in by_shape.items()}
     reads = (calls[0].get("reads") or {}) if calls else {}
     weights = {k.split(".", 1)[1] if k[:1] == "L" and k.split(".", 1)[0][1:].isdigit() else k for k in held}
     missing = [i for i in ins if "shape" not in reads.get(i, {}) or (i.startswith(eng.weights) and i not in weights)] \
@@ -356,9 +358,10 @@ def from_engine(first: str, last: str, samples: str | None = None, shared_weight
         got = by_shape.get(tuple(shape))
         if got is None:
             raise ValueError(f"no captured sample of region {first}..{last} at shape {shape}")
-        xs = {k: v.to(device) for k, v in torch.load(got, weights_only=True)["reads"].items()
+        seed = g.initial_seed()
+        xs = {k: v.to(device) for k, v in torch.load(got[seed % len(got)], weights_only=True)["reads"].items()
               if isinstance(v, torch.Tensor)}
-        if g.initial_seed():                         # seed 0: the captured inputs
+        if seed >= len(got):
             for k, v in xs.items():
                 if v.is_floating_point() and k not in fixed:
                     xs[k] = (v.float() * (1 + 1e-2 * torch.randn(v.shape, generator=g).to(device))).to(v.dtype)
