@@ -6,9 +6,13 @@ from __future__ import annotations
 import json
 import types
 
-from lab.kernels.eval import stepab
-from lab.kernels.tasks import pipeline
-from lab.records import ledger
+import pytest
+
+pytest.importorskip("torch")             # the kernel eval package imports it
+
+from lab.kernels.eval import stepab  # noqa: E402
+from lab.kernels.tasks import pipeline  # noqa: E402
+from lab.records import ledger  # noqa: E402
 
 
 def _rows(n_groups: int, a_ms: float, b_ms: float, start: int = 0, bucket: int = 256) -> list[dict]:
