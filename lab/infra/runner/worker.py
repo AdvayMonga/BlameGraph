@@ -171,6 +171,30 @@ def job_ab(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
     return {"runs": runs, **ab.compare(runs), "gpu": gpu.query(), "killed": killed}
 
 
+def job_step_ab(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
+    """`args`: candidate (a region override module's source), corpus_class, concurrency, seconds, seed, jailed,
+    workbench. `tree` served once with step A/B on (lab/kernels/eval/stepab.py) under the load: the score, and the
+    client's summary."""
+    from evals.loadgen import ab, suite
+    from evals.loadgen.runner import summarize
+    from lab.infra.sandbox import build
+    from lab.kernels.eval import stepab
+    t = target.load()
+    tree, env = stepab.prepare(inputs["tree"], args["candidate"], out / "tree")
+    with container.quiet(args.get("workbench")) as killed:
+        with engine.using(build.python_for(tree)), \
+                serve.Served(tree, t.engine, log=out / "engine.log", jailed=args["jailed"], env_extra=env) as srv:
+            ctx = suite.Ctx.from_target(t, srv.url, seed=args["seed"])
+            pool = ctx.pool(args["corpus_class"])
+            reqs = ab.requests(pool, max(len(pool), 4 * args["concurrency"]), args["seed"])
+            rows, elapsed = ctx.run_closed(reqs, args["concurrency"], args["seconds"])
+            srv.exclusive()
+    rows_ab = stepab.read(Path(env["STEP_AB_LOG"]))
+    (out / "steps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows_ab))
+    shutil.rmtree(tree, ignore_errors=True)
+    return {**stepab.score(rows_ab), "summary": summarize(rows, ctx.conversational, elapsed), "killed": killed}
+
+
 def job_reference(inputs: dict, out: Path, args: dict, hooks: dict) -> dict:
     """`args`: tasks, seconds. The correctness reference in `prior` continued into `out` for about `seconds` of
     generation; `complete` when its meta.json is written."""
@@ -265,7 +289,7 @@ def _leave_samples(captures: Path) -> None:
 
 
 JOBS = {"test": job_test, "measure": job_measure, "equiv": job_equiv, "reference": job_reference,
-        "profile": job_profile, "ab": job_ab}
+        "profile": job_profile, "ab": job_ab, "step_ab": job_step_ab}
 
 # Errors re-raised as themselves on the controller; anything else is a WorkerError.
 _ERRORS = {"GpuBusy": lambda e: serve.GpuBusy(e["apps"]), "Contaminated": lambda e: serve.Contaminated(e["apps"]),

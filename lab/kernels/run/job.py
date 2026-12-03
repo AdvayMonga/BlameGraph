@@ -1,4 +1,5 @@
-"""The kernel search on this VM, start to end: the task's captures, hold, search, freeze, gate, patch. The run folder and
+"""The kernel search on this VM, start to end: the task's captures, hold, search, step A/B of the finalists in the
+served engine, freeze, gate, patch (only for a step A/B winner). The run folder and
 the ledger go to the store after every saved generation, at each stage and at the end; then the VM stops itself,
 also after a failure and before its deadline (`lab kernels status` deletes it). `lab kernels run` starts it and sends the secrets on stdin (JSON).
 
@@ -105,14 +106,18 @@ def search(task_name: str, regime: str, out: Path, stage) -> dict:
         stage("search")
         found = pipeline.search(task, caps, start, out / "search", ledger.ROOT, jail, device="cuda", held=held,
                                 facts_text=pipeline.facts())
+        stage("step_ab")
+        ab = pipeline.step_ab(task, out / "search", tree, w, regime, out / "step_ab", found.get("ledger")) \
+            if region else {"finalists": [], "winner": None}
         stage("gate")
         best = pipeline.freeze(task, caps, out / "search" / "best_program.py", out, jail, held, "cuda")
         g = pipeline.gate(task, caps, best, out, jail, held, "cuda")
-    passed = gate_passed(g)
+    passed = gate_passed(g) and ab["winner"] is not None
     if passed:
         (out / "winner.patch").write_text(pipeline.patch(task, tree, best.read_text(), held))
     result = {"best": found.get("best"), "search_record": found.get("ledger"), "cost": found.get("cost"),
-              "gate": {"passed": passed, "metrics": g.get("metrics")}, "patch": "winner.patch" if passed else None}
+              "gate": {"passed": gate_passed(g), "metrics": g.get("metrics")}, "step_ab": ab,
+              "patch": "winner.patch" if passed else None}
     (out / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
 

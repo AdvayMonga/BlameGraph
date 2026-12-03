@@ -292,3 +292,48 @@ def patch(task, tree: Path, program: str, held: dict | None = None) -> str:
                          held["set"], (pkg / "__init__.py").exists())
     return "".join("".join(difflib.unified_diff([], src.splitlines(True), "/dev/null", f"b/{f}"))
                    for f, src in files.items())
+
+
+def finalists(search_dir: Path, record_id: str | None) -> list[tuple[str, str]]:
+    """(id, code) of each candidate the search re-timed and kept, by its re-timed median, best first."""
+    from lab.records import ledger
+    rec = next(ledger.records(ledger.ROOT, id=record_id), None) if record_id else None
+    kept = sorted((r for r in ((rec or {}).get("result") or {}).get("retimed") or [] if "median" in r),
+                  key=lambda r: -r["median"])
+    code = {}
+    trace = Path(search_dir) / "trace.jsonl"
+    for line in trace.read_text().splitlines() if trace.exists() else []:
+        r = json.loads(line)
+        if r.get("child_code"):
+            code.setdefault(r["child_id"], r["child_code"])
+    return [(r["id"], code[r["id"]]) for r in kept if r["id"] in code]
+
+
+def step_ab(task, search_dir: Path, tree: Path, worker, regime: str, out: Path, record_id: str | None) -> dict:
+    """Each finalist served against the engine's own decode plan under `regime`'s load (lab/kernels/eval/stepab.py).
+    The winner is the finalist with the highest speedup whose 95% interval lies above 1; its code becomes
+    `search_dir`/best_program.py. Returns {finalists: [{id, speedup, ci95, ...}], winner: id or None}."""
+    from lab.kernels.eval import stepab
+    from lab.kernels.tasks import regions
+    eng = regions.load_engine()
+    _, first, last = task.name.split(":")
+    if eng.which(first) != eng.step:
+        return {"finalists": [], "winner": None, "reason": f"{first} is not a decode station: step A/B times decode steps"}
+    cls, n = REGIME_CAPTURE[regime]
+    _, lanes = steady(cls, n)
+    rows, codes = [], {}
+    for cid, code in finalists(search_dir, record_id):
+        args = {"candidate": regions.override_module(eng, code, first, last), "corpus_class": cls,
+                "concurrency": lanes, "seconds": stepab.SECONDS, "seed": 0, "jailed": True, "workbench": None}
+        try:
+            r = worker.call("step_ab", {"tree": tree}, args, Path(out) / cid)
+        except Exception as e:                   # noqa: BLE001  a finalist that fails to serve is out
+            rows.append({"id": cid, "error": f"{type(e).__name__}: {e}"[:2000]})
+            continue
+        rows.append({"id": cid, **{k: r.get(k) for k in ("speedup", "ci95", "groups", "steps", "buckets", "summary")}})
+        codes[cid] = code
+    real = [r for r in rows if r.get("ci95") and r["ci95"][0] > 1.0]
+    win = max(real, key=lambda r: r["speedup"])["id"] if real else None
+    if win:
+        (Path(search_dir) / "best_program.py").write_text(codes[win])
+    return {"finalists": rows, "winner": win}
