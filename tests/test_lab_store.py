@@ -231,3 +231,20 @@ def test_agent_index_follows_the_ledger_and_the_tool_reports_errors(lab):
     ledger.append({"kind": "note", "run": "r2"}, root)
     assert json.loads(tb.query({"sql": "SELECT count(*) FROM records"}))["rows"][0][0] == n + 1
     assert tb.query({"sql": "SELECT * FROM read_csv('/etc/passwd')"}).startswith("query failed")
+
+
+def test_a_ledger_pulled_from_the_store_gets_the_blobs_the_idea_archive_reads(tmp_path):
+    from lab.kernels import archive
+    root, fresh, remote = tmp_path / "ledger", tmp_path / "fresh", DirRemote(tmp_path / "bucket")
+    root.mkdir()
+    (tmp_path / "h.jsonl").write_text(json.dumps({"parent_id": "r", "parent_score": 1.0, "measured": [],
+                                                  "hypotheses": [{"bottleneck": "fuse"}]}) + "\n")
+    (tmp_path / "t.jsonl").write_text("")
+    ledger.append({"kind": "kernels", "run": "k", "config": {"task": "toy_rmsnorm"}, "result": {
+        "hypotheses": ledger.put_blob(tmp_path / "h.jsonl", root, ".jsonl"),
+        "trace": ledger.put_blob(tmp_path / "t.jsonl", root, ".jsonl")}}, root)
+    sync.push(root, remote)
+    sync.pull_ledger(fresh, remote)
+    assert sync.pull_blobs(fresh, remote, archive.blobs(fresh)) == 2
+    assert len(archive.build(fresh)) == 1
+    assert sync.pull_blobs(fresh, remote, archive.blobs(fresh)) == 0

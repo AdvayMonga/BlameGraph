@@ -18,6 +18,7 @@ import time
 import traceback
 from pathlib import Path
 
+from lab.kernels import archive
 from lab.kernels import run as runs
 from lab.records import ledger, sync
 from lab.targets import engine
@@ -157,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     job = Job(a, remote, provider)
     sync.pull_ledger(ledger.ROOT, remote)
+    sync.pull_blobs(ledger.ROOT, remote, archive.blobs(ledger.ROOT))
     threading.Thread(target=job.watch, daemon=True).start()
     timer = threading.Timer(max(0.0, a.deadline - MARGIN_S - time.time()), job.end, ("stopped", "deadline reached"))
     timer.daemon = True

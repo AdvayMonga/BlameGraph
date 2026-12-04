@@ -177,6 +177,17 @@ def push(root: Path, remote: Remote, runs: Path | None = None, corpus: Path | No
     return out
 
 
+def pull_blobs(root: Path, remote: Remote, rels: list[str]) -> int:
+    """The named ledger blobs (`blobs/<name>`) missing locally, from the store; returns how many came."""
+    have, got = set(remote.keys("blobs/")), 0
+    for rel in rels:
+        key = next((k for k in (f"{rel}.zst", f"{rel}.tar.zst") if k in have), None)
+        if key and not (root / rel).exists():
+            _get(remote, key, root / rel)
+            got += 1
+    return got
+
+
 def pull(root: Path, remote: Remote, blobs: bool = False, corpus: Path | None = None) -> dict:
     """Pull the ledger; with `blobs`, every blob missing locally; with `corpus`, its held-out traces."""
     root = Path(root)
