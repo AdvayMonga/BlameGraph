@@ -87,7 +87,8 @@ def functions(stations, first, last, live=(), constants: dict | None = None, ref
 
 def bytes_moved(stations, first, last, ctx: dict, live=(), gathered: dict | None = None) -> dict:
     """{fused_bytes: the region's inputs and outputs; unfused_bytes: every station's reads and writes}, on `ctx`.
-    `gathered` {weight: index entry}: of such a weight, only the rows the index names are counted."""
+    `gathered` {weight: index entry}: of such a weight, only the rows the index names are counted. An output that is
+    an input's own tensor (written in place) is counted once, as the input."""
     region = span(stations, first, last)
     ins, outs = interface(stations, first, last, live)
     seen, unfused = dict(ctx), 0
@@ -102,7 +103,7 @@ def bytes_moved(stations, first, last, ctx: dict, live=(), gathered: dict | None
         got = s.fn(seen)
         unfused += sum(read(r) for r in s.reads) + sum(_n(v) for v in got.values())
         seen.update(got)
-    return {"fused_bytes": sum(read(i) for i in ins) + sum(_n(seen.get(o)) for o in outs),
+    return {"fused_bytes": sum(read(i) for i in ins) + sum(_n(seen.get(o)) for o in outs if seen.get(o) is not ctx.get(o)),
             "unfused_bytes": unfused}
 
 

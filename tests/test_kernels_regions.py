@@ -85,6 +85,17 @@ def test_fusing_moves_fewer_bytes_than_the_stations_one_by_one():
     assert m["fused_bytes"] == (8 * 64 + 64 * 64 + 8 * 64) * 4 and m["unfused_bytes"] > m["fused_bytes"]
 
 
+def test_a_pool_written_in_place_counts_once():
+    def append(c):
+        c["pool"][c["slot"]] = c["k"]
+        return {"pool": c["pool"]}
+    st = (Station("append", ("pool", "slot", "k"), ("pool",), append),
+          Station("read", ("pool",), ("o",), lambda c: {"o": c["pool"].sum(0)}))
+    c = {"pool": torch.zeros(100, 4), "slot": torch.tensor([3]), "k": torch.ones(1, 4)}
+    m = bytes_moved(st, "append", "read", c, live=("pool",))
+    assert m["fused_bytes"] == (100 * 4 + 1 * 4) * 4 + 8          # the pool once, k, slot (int64)
+
+
 def test_the_error_budget_is_twice_the_baselines_own_error_on_numbers_of_that_size():
     t = task("toy_region", STATIONS, "norm", "add", ctx, lambda call: None, live=("x",),
              seen_default=((4, 64),))
