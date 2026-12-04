@@ -68,6 +68,17 @@ def test_ideas_fold_near_duplicates_keep_every_outcome_and_answer_lookups(tmp_pa
     assert "max_abs 3.1" in json.dumps(archive.facts(back[1]))
 
 
+def test_a_ledger_pulled_from_the_store_gets_the_blobs_the_archive_reads(tmp_path):
+    from lab.records import sync
+    from lab.records.remote import DirRemote
+    root, fresh, remote = tmp_path / "ledger", tmp_path / "fresh", DirRemote(tmp_path / "bucket")
+    run(root, "toy_rmsnorm", [{"parent_id": "r", "parent_score": 1.0, "hypotheses": [idea("fuse")], "measured": []}], {})
+    sync.push(root, remote)
+    sync.pull_ledger(fresh, remote)
+    assert sync.pull_blobs(fresh, remote, archive.blobs(fresh)) == 2
+    assert len(archive.build(fresh)) == 1
+    assert sync.pull_blobs(fresh, remote, archive.blobs(fresh)) == 0
+
 def test_without_an_embedder_only_identical_ideas_fold_and_lookup_is_by_words(tmp_path):
     root = tmp_path / "ledger"
     rows = [{"parent_id": "r", "parent_score": 1.0, "hypotheses": [idea("fuse"), idea("fuse"), idea("tile")],
