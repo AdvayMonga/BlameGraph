@@ -33,6 +33,7 @@ COMMANDS = {
                 "search": "lab.kernels.search", "ab": "lab.kernels.search.ab",
                 "evolve": "lab.kernels.evolve", "library": "lab.kernels.library",
                 "archive": "lab.kernels.archive", "ptx": "lab.kernels.library.ptx",
+                "headroom": "lab.kernels.headroom",
                 "kernelbench": "lab.kernels.tasks.kernelbench",
                 "flashinfer-bench": "lab.kernels.tasks.flashinfer_bench"},
 }
