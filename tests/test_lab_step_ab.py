@@ -33,6 +33,18 @@ def test_the_score_is_a_over_b_in_total_time_after_the_warm_up():
     assert s["buckets"]["256"] == {"a_ms": 11.0, "b_ms": 10.0, "steps": 20 * stepab.GROUP}
 
 
+def test_replayed_steps_are_scored_apart_from_the_live_steps():
+    rows = _rows(20, 11.0, 10.0, start=stepab.WARM_STEPS)
+    for step in (stepab.WARM_STEPS, stepab.WARM_STEPS + 32):
+        rows += [{"step": step, "v": v, "bucket": 64, "rows": 64, "ms": 12.0 if v == "a" else 10.0, "replay": True}
+                 for v in "abbaabba"]
+    rows.append({"step": 0, "v": "a", "bucket": 64, "rows": 64, "ms": 1.0, "replay": True})     # in the warm-up
+    assert abs(stepab.score(rows)["speedup"] - 1.1) < 1e-9
+    r = stepab.replayed(rows)
+    assert abs(r["speedup"] - 1.2) < 1e-9 and r["steps"] == 2 and r["ci95"][0] <= 1.2 <= r["ci95"][1]
+    assert stepab.replayed(_rows(2, 11.0, 10.0)) == {"speedup": None, "ci95": None, "steps": 0}
+
+
 def test_a_bucket_one_plan_never_ran_has_no_median():
     rows = _rows(2, 11.0, 10.0)
     rows[0]["bucket"] = 8                                 # an "a" step alone at bucket 8
