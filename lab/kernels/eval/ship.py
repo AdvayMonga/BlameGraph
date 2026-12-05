@@ -97,8 +97,8 @@ def _region_files(task, program: str, repo: Path, base: str) -> dict[str, str]:
 
 def region_files(task, program: str, pkg: str, overrides: list, names: list[str], has_init: bool) -> dict[str, str]:
     """A region's winner as a module of the overrides package `pkg`, plus `__init__.py` when the package lacks one.
-    Raises ValueError when it overlaps one of `overrides` ((path, (first, last))) of its own set, whose stations in
-    order are `names`."""
+    It replaces the module of its own stretch; raises ValueError when it overlaps another of `overrides`
+    ((path, (first, last))) of its own set, whose stations in order are `names`."""
     from lab.kernels.tasks import regions
     from lab.profile.capture import STEP
     if task.name == STEP:
@@ -111,6 +111,8 @@ def region_files(task, program: str, pkg: str, overrides: list, names: list[str]
             continue
         if a not in names or b not in names:
             raise ValueError(f"the override {a}..{b} in {path} names a station this engine lacks")
+        if (a, b) == (first, last) and path == f"{pkg}/{first}_{last}.py":
+            continue                                 # the winner it replaces
         if names.index(a) <= names.index(last) and names.index(first) <= names.index(b):
             raise ValueError(f"region {first}..{last} overlaps the override {a}..{b} already in {path}")
     files = {f"{pkg}/{first}_{last}.py": no_live_autotune(regions.override_module(eng, program, first, last), None)}
