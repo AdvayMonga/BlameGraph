@@ -17,6 +17,7 @@ _CUDAGraph, _graph, _Stream, _stream, _current = (torch.cuda.CUDAGraph, torch.cu
                                                   torch.cuda.stream, torch.cuda.current_stream)
 _sleep = torch.cuda._sleep
 SPIN_CYCLES = 1_000_000          # ~0.5 ms of GPU spin queued ahead of a graph replay
+WARM_BYTES = 16 * 2**20         # warm=True: inputs up to this size (activations, not weights) start in L2
 
 
 def _sync(device):
@@ -27,11 +28,15 @@ def _sync(device):
         _mps_sync()
 
 
-def _one(fn, inputs, device, flush, spin=False) -> tuple[float, object]:
+def _one(fn, inputs, device, flush, spin=False, warm=False) -> tuple[float, object]:
     """One synchronized call's time in ms and its output; on CUDA, L2 flushed first and timed by CUDA events.
-    spin=True queues a GPU spin before the start event."""
+    spin=True queues a GPU spin before the start event; warm=True reads the inputs up to WARM_BYTES after the flush."""
     if flush is not None:
         flush.zero_()
+        if warm:
+            for t in inputs:
+                if isinstance(t, torch.Tensor) and t.numel() * t.element_size() <= WARM_BYTES:
+                    t.sum()
     _sync(device)
     if torch.device(device).type == "cuda":
         start, end = _Event(enable_timing=True), _Event(enable_timing=True)
@@ -114,9 +119,10 @@ def graphed(fn, bufs: list, device) -> list:
 
 
 def time_pair(a, b, make_inputs, shape, dtype, device="cpu", iters=50, warmup=5, n_buffers=4, seed=0,
-              graphs=False) -> dict:
+              graphs=False, warm=False) -> dict:
     """a and b timed in pairs on the same inputs in a seeded random order: each one's stats and the per-pair ratio b/a.
-    graphs=True (CUDA) times graph replays. Also returns inputs and a's timed outputs; raises if an input changes."""
+    graphs=True (CUDA) times graph replays; warm=True has the inputs up to WARM_BYTES (the activations) in L2 at each
+    call's start, the rest flushed. Also returns inputs and a's timed outputs; raises if an input changes."""
     bufs = [make_inputs(shape, dtype, device, _gen(seed + i)) for i in range(n_buffers)]
     graphs = graphs and torch.device(device).type == "cuda"
     ga, gb = (graphed(a, bufs, device), graphed(b, bufs, device)) if graphs else (None, None)
@@ -126,9 +132,9 @@ def time_pair(a, b, make_inputs, shape, dtype, device="cpu", iters=50, warmup=5,
         fa, fb = (ga[i % n_buffers], gb[i % n_buffers]) if graphs else (a, b)
         first_a = order.random() < 0.5
         before = _fingerprint(inputs)            # outside the timed window
-        x, ox = _one(fa if first_a else fb, inputs, device, flush, spin=graphs)
+        x, ox = _one(fa if first_a else fb, inputs, device, flush, spin=graphs, warm=warm)
         _unchanged(inputs, before, "the candidate" if first_a else "the baseline", i % n_buffers)
-        y, oy = _one(fb if first_a else fa, inputs, device, flush, spin=graphs)
+        y, oy = _one(fb if first_a else fa, inputs, device, flush, spin=graphs, warm=warm)
         _unchanged(inputs, before, "the baseline" if first_a else "the candidate", i % n_buffers)
         outs[i % n_buffers] = ox if first_a else oy
         if i >= warmup:
