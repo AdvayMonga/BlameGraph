@@ -279,8 +279,8 @@ def _engine() -> dict:
 
 
 def patch(task, tree: Path, program: str, held: dict | None = None) -> str:
-    """The region's winner as a unified diff adding its override module, checked for overlap with the overrides in
-    `tree`."""
+    """The region's winner as a unified diff adding its override module (or replacing its stretch's), checked for
+    overlap with the overrides in `tree`."""
     from lab.kernels.eval.ship import override_keys, region_files
     from lab.kernels.tasks import regions
     rel_pkg = regions.load_engine().overrides.replace(".", "/")
@@ -290,7 +290,9 @@ def patch(task, tree: Path, program: str, held: dict | None = None) -> str:
     have = [(f"{rel}/{f.name}", f.read_text()) for f in sorted(pkg.glob("*.py"))] if pkg.is_dir() else []
     files = region_files(task, program, rel, [k for f, src in have for k in override_keys(f, src)],
                          held["set"], (pkg / "__init__.py").exists())
-    return "".join("".join(difflib.unified_diff([], src.splitlines(True), "/dev/null", f"b/{f}"))
+    old = dict(have)
+    return "".join("".join(difflib.unified_diff(old[f].splitlines(True) if f in old else [], src.splitlines(True),
+                                                f"a/{f}" if f in old else "/dev/null", f"b/{f}"))
                    for f, src in files.items())
 
 

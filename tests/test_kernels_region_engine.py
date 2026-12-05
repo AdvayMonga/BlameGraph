@@ -386,6 +386,34 @@ def test_a_region_overlapping_an_override_already_shipped_is_refused(tmp_path, m
         ship("norm", "act", "b", "c")
 
 
+def test_a_region_the_engine_ships_starts_from_and_is_timed_against_the_shipped_winner(tmp_path, monkeypatch):
+    import importlib
+    import pytest
+    from lab.kernels.eval import ship as ship_mod
+    from lab.kernels.evolve.run import initial_program
+    for m in [m for m in sys.modules if m.startswith("fake_engine")]:      # another test's fake engine
+        monkeypatch.delitem(sys.modules, m)
+    regions, repo, git = _engine_repo(tmp_path, monkeypatch)
+    h = held(tmp_path, regions)
+    ok = {"metrics": {"correct": 1.0}, "artifacts": {"gates": json.dumps(
+        {"correctness_heldout": {"passed": True, "cases": 6}, "physics": {"passed": True}})}}
+    t0 = regions.from_engine("norm", "add", shared_weights=str(h.path))
+    winner = initial_program(t0).replace("def kernel(*xs):", "WINNER = 1\n\n\ndef kernel(*xs):")
+    ship_mod.ship(t0, winner, ok, repo, branch="a")
+    git("checkout", "-q", "a")
+    importlib.invalidate_caches()
+    t = regions.from_engine("norm", "add", shared_weights=str(h.path))
+    start = initial_program(t)
+    assert "WINNER = 1" in start and "def _own" not in start
+    assert t.baseline().__qualname__.startswith("_shipped_fn")
+    hh, w = torch.randn(4, 64), h.tensors["w.mm"]
+    assert torch.equal(t.baseline()(hh.clone(), w)[0], t0.baseline()(hh.clone(), w)[0])
+    with pytest.raises(ValueError, match=r"norm\.\.act overlaps the shipped override norm\.\.add"):
+        regions.from_engine("norm", "act", shared_weights=str(h.path))
+    out = ship_mod.ship(t, start.replace("WINNER = 1", "WINNER = 2"), ok, repo, base="a", branch="b")
+    assert git("diff", "--name-only", "a", "b").split() == [out["path"]]          # the winner's module, replaced
+    assert "WINNER = 2" in git("show", f"b:{out['path']}")
+
 def test_the_search_cli_takes_a_region_with_its_samples_and_holder(tmp_path, monkeypatch):
     import argparse
     import pytest

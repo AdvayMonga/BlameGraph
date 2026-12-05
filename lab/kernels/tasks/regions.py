@@ -2,6 +2,7 @@
 the stations in the engine's dtypes, the reference on fp32 copies; the engine is the target's `[regions]` (`Engine`)."""
 from __future__ import annotations
 
+import dataclasses
 import importlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -316,6 +317,7 @@ def from_engine(first: str, last: str, samples: str | None = None, shared_weight
                 dtypes: tuple = (torch.bfloat16,), constants: dict | None = None, engine: dict | None = None) -> Task:
     """The region first..last of the engine's stations as a task: inputs from `samples` (a CAPTURE_REGION dir), weights
     and constants from the `shared_weights` holder. Seed 0 is the captured inputs; later seeds perturb activations.
+    When the engine ships an override of exactly this stretch, it is the starting program and the baseline.
     `engine`: an `Engine.as_dict()`, where no target is set."""
     from lab.kernels.tasks.shared_weights import attach
     eng = load_engine(engine)
@@ -372,9 +374,10 @@ def from_engine(first: str, last: str, samples: str | None = None, shared_weight
             return None
         s = key(call)
         return s if s in by_shape else None          # a shape with no saved sample is skipped
-    start = (lambda: start_program(eng, first, last, {**(constants or {}), **{i: None for i in nones}},
-                                   shared_weights)) if shared_weights else None
-    return task(fn, stations, first, last, make_ctx, shape_of, dtypes=dtypes, live=alive,
+    mine = shipped(eng, first, last)
+    start = (lambda: shipped_program(mine) if mine else start_program(
+        eng, first, last, {**(constants or {}), **{i: None for i in nones}}, shared_weights)) if shared_weights else None
+    t = task(fn, stations, first, last, make_ctx, shape_of, dtypes=dtypes, live=alive,
                 watch=(eng.stations, *_importable(eng.watch)), entry=f"{eng.stations}:{which}", capture_fn=fn,
                 seen_default=tuple(by_shape), constants=consts, reference_stations=reference_stations(eng, which),
                 discrete=eng.declared("DISCRETE"), gathered=dict(zip(eng.declared("GATHERED"), eng.module().GATHERED.values())),
@@ -384,6 +387,10 @@ def from_engine(first: str, last: str, samples: str | None = None, shared_weight
                 graphs=eng.sets[which].graphs,
                 **({"call": _copying(ins, interface(stations, first, last, alive)[1], inplace)} if inplace else {}),
                 edge_shapes=lambda shape: [])     # no synthetic edge shapes
+    if mine:
+        outs = interface(stations, first, last, alive)[1]
+        t = dataclasses.replace(t, baseline_fn=_shipped_fn(f"{eng.overrides}.{mine.stem}", consts, ins, outs))
+    return t
 
 
 def _module(name: str) -> dict | None:
@@ -527,12 +534,57 @@ def start_program(eng: Engine, first: str, last: str, constants: dict | None = N
             "        ctx.update(fn(ctx))\n    return tuple(ctx[o] for o in _OUTPUTS)\n# EVOLVE-BLOCK-END\n")
 
 
+OWN = "\n\n\ndef _own(c):\n"          # where an override module's program ends
+
+
+def shipped(eng: Engine, first: str, last: str) -> Path | None:
+    """The engine's override module for exactly first..last; None when it ships none. Raises when a shipped override
+    overlaps the region otherwise."""
+    import importlib.util
+    from lab.kernels.eval.ship import override_keys
+    try:
+        spec = importlib.util.find_spec(eng.overrides)
+    except ModuleNotFoundError:
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    names = [s.name for s in engine_stations(eng, eng.which(first))]
+    found = None
+    for f in sorted(Path(list(spec.submodule_search_locations)[0]).glob("*.py")):
+        for _, (a, b) in override_keys(str(f), f.read_text()):
+            if a not in names or b not in names:
+                continue
+            if (a, b) == (first, last):
+                found = f
+            elif names.index(a) <= names.index(last) and names.index(first) <= names.index(b):
+                raise ValueError(f"region {first}..{last} overlaps the shipped override {a}..{b} in {f}: a region "
+                                 "starts from what the engine runs, so it is exactly that stretch or clear of it")
+    return found
+
+
+def shipped_program(path: Path) -> str:
+    """The program inside a shipped override module, as a starting program."""
+    program, sep, _ = path.read_text().partition(OWN)
+    if not sep:
+        raise ValueError(f"{path} is not a region override module (no `_own`)")
+    return f"# EVOLVE-BLOCK-START\n{program}\n# EVOLVE-BLOCK-END\n"
+
+
+def _shipped_fn(module: str, consts: dict, ins: tuple[str, ...], outs: tuple[str, ...]) -> Callable:
+    """The shipped override `module` taking tensors in `ins` order and returning them in `outs` order."""
+    def baseline(*xs):
+        (fn,) = importlib.import_module(module).OVERRIDES.values()
+        got = fn({**consts, **dict(zip(ins, xs))})
+        return tuple(got[o] for o in outs)
+    return baseline
+
+
 def override_module(eng: Engine, program: str, first: str, last: str) -> str:
     """A winning program as a module of the engine's overrides package, with `OVERRIDES = {(first, last): _override}`.
     `_override` runs the engine's own stations when a None constant arrives as a tensor; raises on other mismatches."""
     from lab.kernels.eval.ship import module_source
     which = eng.which(first)
-    return (module_source(program, "kernel").rstrip("\n") + "\n\n\ndef _own(c):\n"
+    return (module_source(program, "kernel").rstrip("\n") + OWN +
             f"    import {eng.stations} as _eng\n"
             f"    names = [s.name for s in _eng.{which}]\n"
             f"    ctx = dict(c)\n    for s in _eng.{which}[names.index({first!r}):names.index({last!r}) + 1]:\n"
